@@ -23,6 +23,23 @@ import Foundation
 import os
 import os.log
 
+/// Storage type for the models' fp16 (`.float16`) `MLMultiArray` buffers.
+///
+/// `Float16` is unavailable on x86_64 macOS, so a Universal build of a client
+/// app fails to compile in this file even though nothing here does fp16
+/// *arithmetic*: every use below is either `MemoryLayout<_>.stride` (2 bytes,
+/// identical for both types) or a zero-fill, and IEEE-754 binary16 `+0.0` is
+/// the bit pattern `0x0000`. vImage's 16F conversions take raw buffers and
+/// only read `rowBytes`, so they are unaffected.
+///
+/// On arm64 this resolves to `Float16`, leaving that path byte-for-byte
+/// identical to the unconditional code it replaces.
+#if arch(arm64)
+typealias Fp16Storage = Float16
+#else
+typealias Fp16Storage = UInt16
+#endif
+
 private let logger = Logger(subsystem: "DTLNAecCoreML", category: "EchoProcessor")
 
 // MARK: - Configuration
@@ -380,8 +397,8 @@ public final class DTLNAecEchoProcessor {
 
     let count = states1.count
     if states1.dataType == .float16 {
-      let ptr1 = states1.dataPointer.assumingMemoryBound(to: Float16.self)
-      let ptr2 = states2.dataPointer.assumingMemoryBound(to: Float16.self)
+      let ptr1 = states1.dataPointer.assumingMemoryBound(to: Fp16Storage.self)
+      let ptr2 = states2.dataPointer.assumingMemoryBound(to: Fp16Storage.self)
       for i in 0..<count {
         ptr1[i] = 0
         ptr2[i] = 0
@@ -973,7 +990,7 @@ public final class DTLNAecEchoProcessor {
         var dst = vImage_Buffer(
           data: array.dataPointer,
           height: 1, width: vImagePixelCount(n),
-          rowBytes: n * MemoryLayout<Float16>.stride)
+          rowBytes: n * MemoryLayout<Fp16Storage>.stride)
         vImageConvert_PlanarFtoPlanar16F(&src, &dst, vImage_Flags(kvImageNoFlags))
       } else {
         memcpy(array.dataPointer, srcPtr.baseAddress!, n * MemoryLayout<Float>.stride)
@@ -993,7 +1010,7 @@ public final class DTLNAecEchoProcessor {
         var src = vImage_Buffer(
           data: array.dataPointer,
           height: 1, width: vImagePixelCount(n),
-          rowBytes: n * MemoryLayout<Float16>.stride)
+          rowBytes: n * MemoryLayout<Fp16Storage>.stride)
         var dst = vImage_Buffer(
           data: dstPtr.baseAddress!,
           height: 1, width: vImagePixelCount(n),
@@ -1018,11 +1035,11 @@ public final class DTLNAecEchoProcessor {
     case (false, false):
       memcpy(dest.dataPointer, source.dataPointer, n * MemoryLayout<Float>.stride)
     case (true, true):
-      memcpy(dest.dataPointer, source.dataPointer, n * MemoryLayout<Float16>.stride)
+      memcpy(dest.dataPointer, source.dataPointer, n * MemoryLayout<Fp16Storage>.stride)
     case (true, false):
       var src = vImage_Buffer(
         data: source.dataPointer, height: 1, width: vImagePixelCount(n),
-        rowBytes: n * MemoryLayout<Float16>.stride)
+        rowBytes: n * MemoryLayout<Fp16Storage>.stride)
       var dst = vImage_Buffer(
         data: dest.dataPointer, height: 1, width: vImagePixelCount(n),
         rowBytes: n * MemoryLayout<Float>.stride)
@@ -1033,7 +1050,7 @@ public final class DTLNAecEchoProcessor {
         rowBytes: n * MemoryLayout<Float>.stride)
       var dst = vImage_Buffer(
         data: dest.dataPointer, height: 1, width: vImagePixelCount(n),
-        rowBytes: n * MemoryLayout<Float16>.stride)
+        rowBytes: n * MemoryLayout<Fp16Storage>.stride)
       vImageConvert_PlanarFtoPlanar16F(&src, &dst, vImage_Flags(kvImageNoFlags))
     }
   }
